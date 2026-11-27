@@ -755,9 +755,31 @@ async function uploadFiles(fileList) {
   if (count) toast(`에셋 ${count}개를 추가했어요.`, "success");
 }
 
-function removeAsset(characterId, asset) {
+// Deleting an asset also deletes its image from the character gallery (permanent), after a confirmation.
+async function confirmDelete(message) {
+  const dialogs = globalThis.__MARINARA_HOST__?.modules?.dialogs;
+  if (typeof dialogs?.showConfirmDialog === "function") {
+    return dialogs.showConfirmDialog({ title: "에셋 삭제", message, confirmLabel: "삭제", tone: "destructive" });
+  }
+  return window.confirm(message);
+}
+
+async function removeAsset(characterId, asset) {
+  const label = asset.desc ? `'${asset.desc}'` : "이 에셋";
+  if (!(await confirmDelete(`${label}을(를) 삭제할까요?\n캐릭터 갤러리에서도 이미지가 삭제되고 되돌릴 수 없어요.`))) return;
+  try {
+    await api(`/characters/${characterId}/gallery/${asset.imageId}`, { method: "DELETE" });
+  } catch (error) {
+    // Already gone from the gallery is fine; anything else keeps the asset so nothing is lost silently.
+    if (!/404|not found/i.test(error.message)) {
+      toast(`갤러리 이미지 삭제 실패: ${error.message}`, "error");
+      return;
+    }
+  }
   const state = charState(characterId);
   state.assets = state.assets.filter((item) => item !== asset);
+  if (view.characterId === characterId) view.gallery = view.gallery.filter((image) => image.id !== asset.imageId);
+  invalidateNativeGallery(characterId);
   persist();
   scheduleSync(characterId);
   render();
@@ -1018,7 +1040,7 @@ function renderAsset(characterId, state, asset) {
           {
             type: "button",
             class: "cam-btn cam-btn-icon cam-btn-danger",
-            title: "에셋에서 제거 (갤러리 이미지는 남아요)",
+            title: "삭제 (캐릭터 갤러리에서도 삭제돼요)",
             onclick: () => removeAsset(characterId, asset),
           },
           icon("trash"),
