@@ -363,12 +363,12 @@ function readCompletionText(payload) {
 
 function captionPrompt(name, takenDescs) {
   return [
-    `이 이미지는 캐릭터 "${name}"의 감정/상황 에셋이야. 표정, 감정, 행동, 상황을 보고 채팅에서 호출할 짧은 한국어 설명을 하나만 지어줘.`,
-    `규칙:`,
-    `- 4~20자 정도의 명사구. 예: "미소 짓는 ${name}", "얼굴 붉힌 ${name}", "창밖을 바라보는 ${name}", "화난 ${name}"`,
-    `- 감정이 잘 드러나게, 구체적으로.`,
-    `- 이미 쓰인 설명과 겹치지 않게: ${takenDescs.length ? takenDescs.join(", ") : "없음"}`,
-    `- 설명 한 줄만 출력. 따옴표, 마침표, 부연 설명 금지.`,
+    `This image is an emotion/situation asset for the character "${name}". Look at the facial expression, emotion, action and situation, and write ONE short Korean label that a chat can use to call this image.`,
+    `Rules:`,
+    `- A Korean noun phrase of about 4-20 characters that ends with the character's name. Examples: "미소 짓는 ${name}", "얼굴 붉힌 ${name}", "창밖을 바라보는 ${name}", "화난 ${name}"`,
+    `- Make the emotion clear and specific.`,
+    `- Do not repeat a label that is already used: ${takenDescs.length ? takenDescs.join(", ") : "none"}`,
+    `- Output only the label on one line. No quotes, no period, no explanation.`,
   ].join("\n");
 }
 
