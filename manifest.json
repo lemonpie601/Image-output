@@ -3,7 +3,7 @@
   "version": 1,
   "config": {
     "name": "Character Asset Manager",
-    "version": "1.3.0",
+    "version": "1.3.1",
     "description": "캐릭터 갤러리에 '에셋' 탭을 추가합니다. 감정·상황별 이미지를 등록하면 AI가 [img:설명]으로 채팅 중에 맞는 이미지를 보여줍니다. 에셋 자동 사용 / 수동 호출, AI 자동 이름 붙이기를 지원합니다.",
     "runtime": "client",
     "capabilities": ["full_page_access"],

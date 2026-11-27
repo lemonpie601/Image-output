@@ -9,7 +9,6 @@
 // - "에셋 자동 사용" ON: the AI places a fitting image by itself. OFF: only when your own prompt rules call [img:...].
 // - "자동 이름 붙이기" ON: names each uploaded image for you — by analysis (file name + embedded prompt, no AI) or a vision model.
 
-const MAX_ASSETS = 200;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const UI_STORAGE_KEY = "marinara-engine-ui";
@@ -691,8 +690,7 @@ async function loadCharacter(characterId) {
 
 function addGalleryImagesAsAssets(characterId, images) {
   const state = charState(characterId);
-  const room = MAX_ASSETS - state.assets.length;
-  const fresh = images.filter((image) => !state.assets.some((asset) => asset.imageId === image.id)).slice(0, room);
+  const fresh = images.filter((image) => !state.assets.some((asset) => asset.imageId === image.id));
   const autoName = store.settings.autoLabel;
   const added = fresh.map((image) => {
     const file = fileNameOf(image);
@@ -719,23 +717,16 @@ function addGalleryImagesAsAssets(characterId, images) {
 async function uploadFiles(fileList) {
   const characterId = view.characterId;
   if (!characterId) return;
-  const state = charState(characterId);
   const files = Array.from(fileList || []);
   const valid = files.filter((file) => ACCEPTED_TYPES.includes(file.type) && file.size <= MAX_FILE_BYTES);
   const skipped = files.length - valid.length;
-  const room = MAX_ASSETS - state.assets.length;
-  if (room <= 0) {
-    toast(`에셋은 최대 ${MAX_ASSETS}개까지 등록할 수 있어요.`, "error");
-    return;
-  }
-  const batch = valid.slice(0, room);
   if (skipped) toast(`${skipped}개 파일은 형식(PNG/JPG/WebP/GIF) 또는 크기(5MB) 제한으로 건너뛰었어요.`, "error");
-  if (!batch.length) return;
+  if (!valid.length) return;
 
-  view.uploading += batch.length;
+  view.uploading += valid.length;
   render();
   const uploaded = [];
-  for (const file of batch) {
+  for (const file of valid) {
     try {
       const form = new FormData();
       form.append("file", file);
@@ -1180,7 +1171,7 @@ function render() {
             `설명 없는 ${unnamed.length}개 자동으로 채우기`,
           )
         : null,
-      h("span", { class: "cam-count" }, `${state.assets.length} / ${MAX_ASSETS}`),
+      h("span", { class: "cam-count" }, `${state.assets.length}개`),
     ),
     h(
       "div",
