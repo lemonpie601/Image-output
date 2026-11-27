@@ -32,7 +32,7 @@ const store = {
     // "analyze": no AI — reads emotion keywords from the file name and the prompt embedded in the image.
     // "ai": a vision model (OpenAI-compatible endpoint, can be filled in from a Marinara connection).
     labelMode: "analyze",
-    vision: { ...VISION_PRESETS[0], apiKey: "" },
+    vision: { ...VISION_PRESETS[0], apiKey: "", source: "connection", connectionId: "" },
     ...(saved.settings && typeof saved.settings === "object" ? saved.settings : {}),
   },
 };
@@ -153,14 +153,10 @@ const ICONS = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 15.5A2 2 0 0 0 8.5 14.1L2.4 12.5a.5.5 0 0 1 0-1l6.1-1.6a2 2 0 0 0 1.4-1.4L11.5 2.4a.5.5 0 0 1 1 0l1.6 6.1a2 2 0 0 0 1.4 1.4l6.1 1.6a.5.5 0 0 1 0 1l-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1a.5.5 0 0 1-1 0z"/></svg>',
   settings:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
-  library:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
   code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>',
   trash:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
-  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>',
-  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
 };
 const icon = (name) => h("span", { class: "cam-icon", "aria-hidden": "true", html: ICONS[name] });
 
@@ -230,9 +226,6 @@ const view = {
   loading: false,
   error: "",
   showSettings: false,
-  showPicker: false,
-  showGuide: false,
-  picked: new Set(),
   labeling: new Set(),
   uploading: 0,
 };
@@ -368,11 +361,8 @@ function readCompletionText(payload) {
   return "";
 }
 
-async function describeImage(asset, name, takenDescs) {
-  const { baseUrl, model, apiKey } = store.settings.vision || {};
-  if (!baseUrl || !model) throw new Error("AI 비전 모델 설정(엔드포인트·모델)을 먼저 입력해주세요.");
-  const dataUrl = await imageToDataUrl(asset.url);
-  const prompt = [
+function captionPrompt(name, takenDescs) {
+  return [
     `이 이미지는 캐릭터 "${name}"의 감정/상황 에셋이야. 표정, 감정, 행동, 상황을 보고 채팅에서 호출할 짧은 한국어 설명을 하나만 지어줘.`,
     `규칙:`,
     `- 4~20자 정도의 명사구. 예: "미소 짓는 ${name}", "얼굴 붉힌 ${name}", "창밖을 바라보는 ${name}", "화난 ${name}"`,
@@ -380,6 +370,93 @@ async function describeImage(asset, name, takenDescs) {
     `- 이미 쓰인 설명과 겹치지 않게: ${takenDescs.length ? takenDescs.join(", ") : "없음"}`,
     `- 설명 한 줄만 출력. 따옴표, 마침표, 부연 설명 금지.`,
   ].join("\n");
+}
+
+function cleanCaption(text) {
+  const line = String(text || "")
+    .split("\n")
+    .map((item) => item.trim())
+    .find(Boolean);
+  const desc = cleanDesc((line || "").replace(/^["'“”‘’「『]+|["'“”‘’」』.。]+$/g, ""));
+  if (!desc) throw new Error("AI가 설명을 만들지 못했어요.");
+  return desc;
+}
+
+async function describeImage(asset, name, takenDescs) {
+  const vision = store.settings.vision || {};
+  const dataUrl = await imageToDataUrl(asset.url);
+  const prompt = captionPrompt(name, takenDescs);
+  if (vision.source !== "custom") {
+    if (!vision.connectionId) throw new Error("자동 이름 붙이기 설정에서 사용할 Marinara 연결을 골라주세요.");
+    return cleanCaption(await describeWithConnection(vision.connectionId, prompt, dataUrl));
+  }
+  return cleanCaption(await describeWithEndpoint(vision, prompt, dataUrl));
+}
+
+// Runs the caption through Marinara's own generation with a saved connection, so its stored API key is used
+// server-side and never reaches the extension. A throwaway chat with no characters and agents off sends just
+// this one user message (text + image); the chat is deleted afterwards.
+async function describeWithConnection(connectionId, prompt, dataUrl) {
+  const chat = await api("/chats", {
+    method: "POST",
+    json: { name: "[에셋 이름 짓기 · 임시]", mode: "roleplay", characterIds: [] },
+  });
+  try {
+    await api(`/chats/${chat.id}/metadata`, {
+      method: "PATCH",
+      json: { enableAgents: false, activeAgentIds: [] },
+    }).catch(() => undefined);
+    const res = await marinara.fetch("/api/generate", {
+      method: "POST",
+      headers: { ...authHeaders(true), "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({
+        chatId: chat.id,
+        connectionId,
+        userMessage: prompt,
+        streaming: false,
+        attachments: [{ type: "image/jpeg", data: dataUrl, filename: "asset.jpg" }],
+      }),
+    });
+    const raw = await res.text();
+    if (!res.ok) {
+      let detail = `${res.status}`;
+      try {
+        detail = JSON.parse(raw)?.error || detail;
+      } catch {
+        // Keep status only.
+      }
+      throw new Error(`Marinara 연결 오류: ${detail}`);
+    }
+    // The route answers with server-sent events: tokens, the saved assistant message, or an error.
+    let tokens = "";
+    let saved = "";
+    for (const line of raw.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      let event;
+      try {
+        event = JSON.parse(line.slice(5));
+      } catch {
+        continue;
+      }
+      if (event?.type === "token" && typeof event.data === "string") tokens += event.data;
+      else if (event?.type === "message_saved" && event.data?.role === "assistant") saved = event.data.content || "";
+      else if (event?.type === "error") {
+        const detail = typeof event.data === "string" ? event.data : event.data?.message || JSON.stringify(event.data);
+        throw new Error(`Marinara 연결 오류: ${detail}`);
+      }
+    }
+    return saved || tokens;
+  } finally {
+    await api(`/chats/${chat.id}?force=true`, { method: "DELETE" }).catch((error) =>
+      marinara.log.warn("Could not delete the temporary caption chat", error),
+    );
+  }
+}
+
+async function describeWithEndpoint(vision, prompt, dataUrl) {
+  const { baseUrl, model, apiKey } = vision;
+  if (!baseUrl || !model) throw new Error("직접 입력 설정(엔드포인트·모델)을 먼저 입력해주세요.");
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const res = await marinara.fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
@@ -410,13 +487,7 @@ async function describeImage(asset, name, takenDescs) {
     }
     throw new Error(`AI 응답 오류: ${detail}`);
   }
-  const text = readCompletionText(await res.json())
-    .split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
-  const desc = cleanDesc((text || "").replace(/^["'“”‘’「『]+|["'“”‘’」』.。]+$/g, ""));
-  if (!desc) throw new Error("AI가 설명을 만들지 못했어요.");
-  return desc;
+  return readCompletionText(await res.json());
 }
 
 // ── Analysis labeling (no AI) ────────────────────
@@ -713,40 +784,23 @@ function switchControl(checked, label, onToggle) {
   });
 }
 
-// Marinara chat connections, used only to fill in endpoint + model (their API keys are never exposed to extensions).
-const COMPAT_BASE_URLS = {
-  openai: "https://api.openai.com/v1",
-  openrouter: "https://openrouter.ai/api/v1",
-  anthropic: "https://api.anthropic.com/v1",
-  google: "https://generativelanguage.googleapis.com/v1beta/openai",
-  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
-  deepseek: "https://api.deepseek.com/v1",
-  mistral: "https://api.mistral.ai/v1",
-  xai: "https://api.x.ai/v1",
-};
+// Marinara chat connections. The caption runs through Marinara's own generation with the chosen connection,
+// so its stored API key stays on the server and is never handed to this extension.
 const NON_CHAT_PROVIDERS = new Set(["image_generation", "video_generation", "audio_generation"]);
 let connections = null;
 async function loadConnections() {
   try {
     const result = await api("/connections");
     const list = Array.isArray(result) ? result : result?.items || result?.connections || [];
-    connections = list.filter((conn) => conn && !NON_CHAT_PROVIDERS.has(conn.provider) && conn.model);
+    // imageInput "text" marks a model the user set as text-only; everything else may read images.
+    connections = list.filter(
+      (conn) => conn && !NON_CHAT_PROVIDERS.has(conn.provider) && conn.model && conn.imageInput !== "text",
+    );
   } catch (error) {
     connections = [];
     marinara.log.warn("Could not list connections", error);
   }
   render();
-}
-
-function applyConnection(conn) {
-  const vision = store.settings.vision;
-  const base = (conn.baseUrl || COMPAT_BASE_URLS[conn.provider] || "").replace(/\/+$/, "");
-  vision.baseUrl = conn.provider === "google" && !/\/openai$/.test(base) ? COMPAT_BASE_URLS.google : base;
-  vision.model = conn.model;
-  vision.connectionName = conn.name;
-  persist();
-  render();
-  toast(`'${conn.name}'의 엔드포인트와 모델을 불러왔어요. API 키는 Marinara가 확장에 넘겨주지 않아서 직접 입력해야 해요.`);
 }
 
 function renderSettings() {
@@ -782,10 +836,26 @@ function renderSettings() {
 
 function renderAiSettings() {
   const vision = store.settings.vision;
-  if (connections === null) {
+  const source = vision.source === "custom" ? "custom" : "connection";
+  if (source === "connection" && connections === null) {
     connections = "loading";
     loadConnections();
   }
+  const sourceButton = (value, label) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `cam-btn${source === value ? " cam-btn-primary" : ""}`,
+        "aria-pressed": source === value ? "true" : "false",
+        onclick: () => {
+          vision.source = value;
+          persist();
+          render();
+        },
+      },
+      label,
+    );
   const field = (label, key, type = "text", placeholder = "") =>
     h(
       "div",
@@ -804,37 +874,51 @@ function renderAiSettings() {
         },
       }),
     );
-  const connectionOptions = Array.isArray(connections) ? connections : [];
-  return h(
-    "div",
-    { class: "cam-settings", style: "border-top:none;margin-top:0;padding-top:0" },
-    h(
-      "p",
-      { class: "cam-muted" },
-      "이미지를 볼 수 있는(비전) 모델의 OpenAI 호환 엔드포인트를 씁니다. 키는 이 확장의 저장소에만 보관되고, 이미지는 여기 입력한 서버로만 전송돼요.",
-    ),
-    h(
+
+  if (source === "connection") {
+    const options = Array.isArray(connections) ? connections : [];
+    return h(
       "div",
-      { class: "cam-field" },
-      h("label", {}, "Marinara 연결에서 불러오기"),
+      { class: "cam-settings", style: "border-top:none;margin-top:0;padding-top:0" },
+      h("div", { class: "cam-presets" }, sourceButton("connection", "Marinara 연결"), sourceButton("custom", "직접 입력")),
       h(
-        "select",
-        {
-          class: "cam-input",
-          onchange: (event) => {
-            const conn = connectionOptions.find((item) => item.id === event.target.value);
-            if (conn) applyConnection(conn);
+        "div",
+        { class: "cam-field" },
+        h("label", {}, "사용할 연결 (이미지를 읽을 수 있는 모델)"),
+        h(
+          "select",
+          {
+            class: "cam-input",
+            onchange: (event) => {
+              const conn = options.find((item) => item.id === event.target.value);
+              vision.connectionId = conn?.id || "";
+              vision.connectionName = conn ? `${conn.name} — ${conn.model}` : "";
+              persist();
+              render();
+            },
           },
-        },
-        h("option", { value: "" }, Array.isArray(connections) ? "연결 선택…" : "불러오는 중…"),
-        connectionOptions.map((conn) =>
-          h(
-            "option",
-            { value: conn.id, selected: vision.connectionName === conn.name },
-            `${conn.name} — ${conn.model}`,
+          h("option", { value: "" }, Array.isArray(connections) ? "연결 선택…" : "불러오는 중…"),
+          options.map((conn) =>
+            h("option", { value: conn.id, selected: vision.connectionId === conn.id }, `${conn.name} — ${conn.model}`),
           ),
         ),
       ),
+      h(
+        "p",
+        { class: "cam-muted" },
+        "Marinara에 저장된 연결과 키를 그대로 써요. 이름을 지을 때마다 임시 채팅을 만들어 이미지 한 장과 요청만 보내고, 끝나면 지워요 (에이전트 꺼짐).",
+      ),
+    );
+  }
+
+  return h(
+    "div",
+    { class: "cam-settings", style: "border-top:none;margin-top:0;padding-top:0" },
+    h("div", { class: "cam-presets" }, sourceButton("connection", "Marinara 연결"), sourceButton("custom", "직접 입력")),
+    h(
+      "p",
+      { class: "cam-muted" },
+      "OpenAI 호환 엔드포인트를 직접 씁니다. 키는 이 확장의 저장소에만 보관되고, 이미지는 여기 입력한 서버로만 전송돼요.",
     ),
     h(
       "div",
@@ -848,7 +932,6 @@ function renderAiSettings() {
             onclick: () => {
               vision.baseUrl = preset.baseUrl;
               vision.model = preset.model;
-              vision.connectionName = "";
               persist();
               render();
             },
@@ -860,76 +943,6 @@ function renderAiSettings() {
     field("엔드포인트 (Base URL)", "baseUrl", "text", "https://openrouter.ai/api/v1"),
     field("모델", "model", "text", "google/gemini-2.5-flash"),
     field("API 키", "apiKey", "password", "로컬 모델이면 비워두세요"),
-  );
-}
-
-function renderPicker(state) {
-  const available = view.gallery.filter((image) => !state.assets.some((asset) => asset.imageId === image.id));
-  return h(
-    "div",
-    { class: "cam-card" },
-    h(
-      "div",
-      { class: "cam-row" },
-      h(
-        "div",
-        { class: "cam-row-text" },
-        h("div", { class: "cam-row-title" }, "캐릭터 갤러리에서 선택"),
-        h("p", { class: "cam-muted" }, "이미 갤러리에 있는 이미지를 에셋으로 등록해요."),
-      ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "cam-btn cam-btn-primary",
-          disabled: view.picked.size === 0,
-          onclick: () => {
-            const images = view.gallery.filter((image) => view.picked.has(image.id));
-            view.picked.clear();
-            view.showPicker = false;
-            const count = addGalleryImagesAsAssets(view.characterId, images);
-            if (count) toast(`에셋 ${count}개를 추가했어요.`, "success");
-          },
-        },
-        `${view.picked.size}개 추가`,
-      ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "cam-btn",
-          onclick: () => {
-            view.picked.clear();
-            view.showPicker = false;
-            render();
-          },
-        },
-        "닫기",
-      ),
-    ),
-    available.length
-      ? h(
-          "div",
-          { class: "cam-picker-grid" },
-          available.map((image) =>
-            h(
-              "button",
-              {
-                type: "button",
-                class: "cam-pick",
-                "aria-pressed": view.picked.has(image.id) ? "true" : "false",
-                title: image.prompt || fileNameOf(image),
-                onclick: () => {
-                  if (view.picked.has(image.id)) view.picked.delete(image.id);
-                  else view.picked.add(image.id);
-                  render();
-                },
-              },
-              h("img", { src: image.url, alt: "", loading: "lazy" }),
-            ),
-          ),
-        )
-      : h("div", { class: "cam-empty" }, "에셋으로 추가할 수 있는 갤러리 이미지가 없어요."),
   );
 }
 
@@ -1015,36 +1028,6 @@ function renderAsset(characterId, state, asset) {
   );
 }
 
-function renderGuide(name) {
-  const sample = name || "서진";
-  return h(
-    "div",
-    { class: "cam-card cam-guide" },
-    h("h4", {}, "어떻게 작동하나요?"),
-    h(
-      "p",
-      {},
-      "등록한 에셋 목록은 이 캐릭터에 연결된 숨김 로어북(항상 켜짐)으로 프롬프트에 들어가요. AI가 [img:설명]에 해당하는 이미지를 쓰면 채팅에 그 이미지가 표시돼요. 정규식이나 채팅별 설정은 필요 없어요.",
-    ),
-    h("pre", {}, `${sample}: *살짝 입꼬리가 올라간다* "...맛있어요?"\n\n[img:미소 짓는 ${sample}]  →  채팅에는 이미지로 표시`),
-    h("h4", {}, "에셋 자동 사용"),
-    h("ul", {}, h("li", {}, "켜면: AI가 알아서 장면에 맞는 이미지를 넣어요."), h("li", {}, "끄면(수동 호출만 사용): 프롬프트에 직접 쓴 규칙대로만 이미지를 넣어요.")),
-    h("h4", {}, "수동 규칙 예시 (캐릭터 설명이나 출력 지침에 붙여넣기)"),
-    h("pre", {}, `## 이미지 규칙\n- ${sample}이(가) 웃을 때: [img:미소 짓는 ${sample}]\n- 생각에 잠길 때: [img:창밖을 바라보는 ${sample}]\n- 기본 상태: [img:기본 ${sample}]`),
-    h("h4", {}, "설명 작성 팁"),
-    h("pre", {}, `❌ "이미지1"   ❌ "happy"\n⭕ "미소 짓는 ${sample}"   ⭕ "창밖을 바라보며 생각에 잠긴 ${sample}"`),
-    h("p", {}, "AI는 이 설명을 보고 이미지를 고르니, 구체적일수록 정확해요. 자동 이름 붙이기를 켜면 업로드할 때 이 설명을 대신 적어줘요."),
-    h("h4", {}, "참고"),
-    h(
-      "ul",
-      {},
-      h("li", {}, "이미지는 캐릭터 갤러리에 저장돼서 캐릭터 카드와 함께 내보내져요. 에셋에서 제거해도 갤러리 이미지는 남아요."),
-      h("li", {}, "그룹 채팅에서는 이 캐릭터가 말할 때만 이 에셋이 사용돼요."),
-      h("li", {}, "에셋이 많을수록 프롬프트 토큰이 늘어나요 (에셋당 약 30~50토큰)."),
-    ),
-  );
-}
-
 function render() {
   if (!panel) return;
   if (tabButton) {
@@ -1090,21 +1073,7 @@ function render() {
         h("h3", {}, "에셋"),
         h("p", { class: "cam-muted" }, "감정·상황별 이미지를 추가하면 AI가 채팅 중에 맞는 이미지를 보여줄 수 있어요."),
       ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "cam-btn",
-          onclick: () => {
-            view.showGuide = !view.showGuide;
-            render();
-          },
-        },
-        icon("book"),
-        view.showGuide ? "가이드 닫기" : "가이드",
-      ),
     ),
-    view.showGuide ? renderGuide(view.characterName) : null,
     h(
       "div",
       { class: "cam-card cam-row" },
@@ -1139,7 +1108,15 @@ function render() {
             !store.settings.autoLabel
               ? "꺼짐 — 파일 이름을 설명으로 사용해요"
               : store.settings.labelMode === "ai"
-                ? `AI 비전 모델이 이미지를 보고 감정·상황을 적어줘요${store.settings.vision.model ? ` (${store.settings.vision.model})` : ""}`
+                ? `AI 비전 모델이 이미지를 보고 감정·상황을 적어줘요${
+                    store.settings.vision.source === "custom"
+                      ? store.settings.vision.model
+                        ? ` (${store.settings.vision.model})`
+                        : ""
+                      : store.settings.vision.connectionId && store.settings.vision.connectionName
+                        ? ` (${store.settings.vision.connectionName})`
+                        : " — 연결을 골라주세요"
+                  }`
                 : "분석 모드 — 파일 이름과 이미지 프롬프트에서 감정을 찾아 적어줘요 (AI 없음)",
           ),
         ),
@@ -1216,28 +1193,8 @@ function render() {
         { class: "cam-drop-title" },
         view.uploading ? `업로드 중… (${view.uploading})` : "이미지를 드래그하거나 클릭해서 업로드 (다중 선택 가능)",
       ),
-      h("div", { class: "cam-muted" }, "PNG, JPG, WebP, GIF (최대 5MB)"),
-      h(
-        "div",
-        { class: "cam-drop-actions" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "cam-btn",
-            onclick: () => {
-              view.showPicker = !view.showPicker;
-              view.picked.clear();
-              render();
-            },
-          },
-          icon("library"),
-          "갤러리에서 선택",
-        ),
-      ),
       fileInput,
     ),
-    view.showPicker ? renderPicker(state) : null,
     view.loading
       ? h("div", { class: "cam-empty" }, "불러오는 중…")
       : state.assets.length
@@ -1247,17 +1204,6 @@ function render() {
             state.assets.map((asset) => renderAsset(characterId, state, asset)),
           )
         : null,
-    h(
-      "div",
-      { class: "cam-card cam-row" },
-      icon("info"),
-      h(
-        "div",
-        { class: "cam-row-text" },
-        h("div", { class: "cam-row-title" }, "권장 사양"),
-        h("p", { class: "cam-muted" }, "비율 1:1 (1024 × 1024 이상) · 최대 5MB · jpg/png/webp"),
-      ),
-    ),
   ];
   // Native append() prints null as the text "null"; drop the hidden sections first.
   panel.append(...sections.filter(Boolean));
@@ -1319,8 +1265,6 @@ function inject() {
     view.characterId = characterId;
     view.gallery = [];
     view.characterName = "";
-    view.showPicker = false;
-    view.picked.clear();
     status.message = "";
     if (characterId) loadCharacter(characterId);
     changed = true;
