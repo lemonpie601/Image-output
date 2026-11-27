@@ -193,8 +193,9 @@ function resolveCharacterId(section) {
   const match = img?.getAttribute("src")?.match(/\/api\/characters\/([^/]+)\/gallery\/file\//);
   if (match && match[1] !== "personas") return decodeURIComponent(match[1]);
   try {
-    const id = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) || "null")?.state?.characterDetailId;
-    if (typeof id === "string" && id) return id;
+    // A regex instead of JSON.parse: the persisted UI state is tens of KB and this runs often.
+    const match = /"characterDetailId":"([^"\\]+)"/.exec(localStorage.getItem(UI_STORAGE_KEY) || "");
+    if (match) return match[1];
   } catch {
     // Ignore unreadable persistence.
   }
@@ -234,30 +235,19 @@ let panel = null;
 let tabButton = null;
 
 // ── Lorebook sync (puts the asset list into the prompt) ──
+// Sent with every reply, so it is kept short: each asset is one line of the exact markdown to output, and its
+// description inside ![…] doubles as the [img:…] key (about half the tokens of a separate mapping column).
 function buildInstruction(state, name) {
-  const assets = state.assets.filter((asset) => asset.desc);
-  const lines = assets.map((asset) => `- ${assetCall(asset)} → ${assetMarkdown(asset)}`);
-  const rules = state.autoUse
-    ? [
-        `- 장면의 감정·상황이 목록의 에셋과 맞으면, 응답마다 가장 잘 맞는 이미지를 하나 골라 대사나 묘사 바로 앞 줄에 넣는다. 감정·상황이 바뀌었을 때 특히 적극적으로 사용한다.`,
-        `- 딱 맞는 에셋이 없으면 이미지를 넣지 않는다.`,
-      ]
-    : [
-        `- 캐릭터 설정이나 출력 지침에 [img:...] 호출 규칙이 있을 때, 그 규칙에 해당하는 상황에서만 이미지를 넣는다. 그런 규칙이 없으면 이미지를 넣지 않는다.`,
-      ];
+  const lines = state.assets.filter((asset) => asset.desc).map(assetMarkdown);
   return [
-    `<character_image_assets character="${name}">`,
-    `${name}에게는 채팅 중에 보여줄 수 있는 이미지 에셋이 있다.`,
-    `이미지를 보여줄 때는 아래 목록에서 설명이 맞는 줄의 오른쪽 마크다운을 한 글자도 바꾸지 말고 그대로 단독 줄로 출력한다.`,
-    `[img:설명] 표기는 그 설명에 해당하는 이미지를 뜻한다. [img:설명]을 쓰고 싶을 때는 대신 오른쪽 마크다운을 출력한다.`,
-    ``,
-    `에셋 목록:`,
+    `<image_assets character="${name}">`,
+    `이미지를 넣을 땐 아래 줄 하나를 글자 그대로 단독 줄로 쓴다. [img:X]는 ![X]인 줄을 뜻한다.`,
     ...lines,
-    ``,
-    `규칙:`,
-    ...rules,
-    `- 이 에셋은 ${name}의 응답에서만 사용한다. 목록에 없는 이미지 주소나 파일 이름을 지어내지 않는다.`,
-    `</character_image_assets>`,
+    state.autoUse
+      ? `감정·상황에 맞는 이미지가 있으면 응답마다 하나를 대사·묘사 앞 줄에 넣고, 없으면 넣지 않는다.`
+      : `설정·지침의 [img:...] 규칙이 가리키는 상황에서만 넣는다.`,
+    `${name}의 응답에서만 쓰고, 목록에 없는 주소는 만들지 않는다.`,
+    `</image_assets>`,
   ].join("\n");
 }
 
@@ -725,21 +715,30 @@ async function uploadFiles(fileList) {
 
   view.uploading += valid.length;
   render();
-  const uploaded = [];
-  for (const file of valid) {
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const image = await api(`/characters/${characterId}/gallery/upload`, { method: "POST", form });
-      // The server renames uploads; keep the original name and bytes for naming/analysis.
-      uploadedFiles.set(image.id, file);
-      uploaded.push({ ...image, origName: file.name });
-    } catch (error) {
-      toast(`업로드 실패 (${file.name}): ${error.message}`, "error");
-    } finally {
-      view.uploading -= 1;
+  // Up to 3 uploads at a time; results keep the order the files were picked in.
+  const results = new Array(valid.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < valid.length) {
+      const index = next++;
+      const file = valid[index];
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const image = await api(`/characters/${characterId}/gallery/upload`, { method: "POST", form });
+        // The server renames uploads; keep the original name and bytes for naming/analysis.
+        uploadedFiles.set(image.id, file);
+        results[index] = { ...image, origName: file.name };
+      } catch (error) {
+        toast(`업로드 실패 (${file.name}): ${error.message}`, "error");
+      } finally {
+        view.uploading -= 1;
+        render();
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, valid.length) }, worker));
+  const uploaded = results.filter(Boolean);
   if (view.characterId === characterId) view.gallery.push(...uploaded);
   invalidateNativeGallery(characterId);
   const count = addGalleryImagesAsAssets(characterId, uploaded);
@@ -1228,15 +1227,29 @@ function setActive(active) {
   render();
 }
 
+function syncCharacter(section) {
+  const characterId = resolveCharacterId(section);
+  if (characterId === view.characterId) return false;
+  view.characterId = characterId;
+  view.gallery = [];
+  view.characterName = "";
+  status.message = "";
+  if (characterId) loadCharacter(characterId);
+  return true;
+}
+
 function inject() {
+  // Fast path: still attached, so only the character can have changed. Skips re-scanning the section.
+  if (tabButton?.isConnected && panel?.isConnected) {
+    if (syncCharacter(container.closest("section"))) render();
+    return;
+  }
   const section = document.querySelector('section[data-editor-section="gallery"]');
   const tabRow = section ? findTabRow(section) : null;
   if (!tabRow) {
-    if (container && !container.isConnected) {
-      container = null;
-      panel = null;
-      tabButton = null;
-    }
+    container = null;
+    panel = null;
+    tabButton = null;
     return;
   }
 
@@ -1273,15 +1286,7 @@ function inject() {
     changed = true;
   }
 
-  const characterId = resolveCharacterId(section);
-  if (characterId !== view.characterId) {
-    view.characterId = characterId;
-    view.gallery = [];
-    view.characterName = "";
-    status.message = "";
-    if (characterId) loadCharacter(characterId);
-    changed = true;
-  }
+  if (syncCharacter(section)) changed = true;
   // Only redraw when the tab was (re)attached or the character changed; render() itself mutates the DOM.
   if (changed) render();
 }
