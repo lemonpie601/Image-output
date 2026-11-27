@@ -7,7 +7,7 @@
 // - The asset list is written into a hidden, character-linked lorebook entry (always on). It maps each
 //   [img:설명] to the native image markdown ![설명](card://self/gallery/<file>), which Marinara renders in chat.
 // - "에셋 자동 사용" ON: the AI places a fitting image by itself. OFF: only when your own prompt rules call [img:...].
-// - "AI 자동 이름 붙이기" ON: a vision model looks at each uploaded image and writes the description for you.
+// - "자동 이름 붙이기" ON: names each uploaded image for you — by analysis (file name + embedded prompt, no AI) or a vision model.
 
 const MAX_ASSETS = 200;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -29,11 +29,18 @@ const store = {
   chars: saved.chars && typeof saved.chars === "object" ? saved.chars : {},
   settings: {
     autoLabel: false,
+    // "analyze": no AI — reads emotion keywords from the file name and the prompt embedded in the image.
+    // "ai": a vision model (OpenAI-compatible endpoint, can be filled in from a Marinara connection).
+    labelMode: "analyze",
     vision: { ...VISION_PRESETS[0], apiKey: "" },
     ...(saved.settings && typeof saved.settings === "object" ? saved.settings : {}),
   },
 };
 delete store.settings.vision.label;
+if (store.settings.labelMode !== "ai") store.settings.labelMode = "analyze";
+
+// Original File objects of fresh uploads, so analysis can read their metadata and real file names.
+const uploadedFiles = new Map();
 
 let persistTimer = null;
 function persist() {
@@ -363,7 +370,7 @@ function readCompletionText(payload) {
 
 async function describeImage(asset, name, takenDescs) {
   const { baseUrl, model, apiKey } = store.settings.vision || {};
-  if (!baseUrl || !model) throw new Error("AI 자동 이름 붙이기 설정(엔드포인트·모델)을 먼저 입력해주세요.");
+  if (!baseUrl || !model) throw new Error("AI 비전 모델 설정(엔드포인트·모델)을 먼저 입력해주세요.");
   const dataUrl = await imageToDataUrl(asset.url);
   const prompt = [
     `이 이미지는 캐릭터 "${name}"의 감정/상황 에셋이야. 표정, 감정, 행동, 상황을 보고 채팅에서 호출할 짧은 한국어 설명을 하나만 지어줘.`,
@@ -412,23 +419,166 @@ async function describeImage(asset, name, takenDescs) {
   return desc;
 }
 
+// ── Analysis labeling (no AI) ────────────────────
+// Ordered by priority: on a tie the earlier rule wins. ASCII words match whole words; Korean matches substrings.
+const EMOTION_RULES = [
+  { label: "우는", words: ["crying", "tears", "streaming tears", "sobbing", "cry", "울음", "우는", "눈물"] },
+  { label: "화난", words: ["angry", "anger", "furious", "rage", "annoyed", "glaring", "clenched teeth", "화남", "화난", "분노", "짜증"] },
+  { label: "얼굴 붉힌", words: ["blush", "blushing", "embarrassed", "flustered", "부끄", "홍조", "수줍"] },
+  { label: "크게 웃는", words: ["laughing", "laugh", ":d", "웃음", "폭소"] },
+  { label: "미소 짓는", words: ["smile", "smiling", "happy", "grin", "grinning", "light smile", "미소", "기쁨", "행복"] },
+  { label: "슬픈", words: ["sad", "sorrow", "depressed", "downcast", "슬픔", "슬픈", "우울"] },
+  { label: "놀란", words: ["surprised", "shocked", "astonished", "wide-eyed", "놀람", "놀란"] },
+  { label: "겁먹은", words: ["scared", "afraid", "fear", "terrified", "공포", "겁먹"] },
+  { label: "당황한", words: ["nervous", "sweatdrop", "panicking", "panic", "당황"] },
+  { label: "삐친", words: ["pout", "pouting", "sulking", "삐짐", "삐친"] },
+  { label: "의기양양한", words: ["smug", "smirk", "의기양양"] },
+  { label: "윙크하는", words: ["wink", "one eye closed", "윙크"] },
+  { label: "생각에 잠긴", words: ["thinking", "pensive", "hand on own chin", "생각"] },
+  { label: "잠든", words: ["sleeping", "asleep", "잠든", "수면"] },
+  { label: "졸린", words: ["sleepy", "drowsy", "yawning", "졸림", "졸린"] },
+  { label: "지친", words: ["tired", "exhausted", "지친", "피곤"] },
+  { label: "설레는", words: ["heart-shaped pupils", "lovestruck", "in love", "설렘", "설레"] },
+  { label: "질린", words: ["disgust", "disgusted", "질림", "혐오"] },
+  { label: "어리둥절한", words: ["confused", "head tilt", "어리둥절", "갸웃"] },
+  { label: "진지한", words: ["serious", "determined", "진지", "결연"] },
+  { label: "무표정한", words: ["expressionless", "blank stare", "neutral", "무표정", "기본"] },
+];
+
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const RULE_MATCHERS = EMOTION_RULES.map((rule) => ({
+  label: rule.label,
+  tests: rule.words.map((word) =>
+    /^[\x00-\x7f]+$/.test(word) && /[a-z]/.test(word)
+      ? new RegExp(`(^|[^a-z])${escapeRegExp(word)}([^a-z]|$)`)
+      : { test: (text) => text.includes(word) },
+  ),
+}));
+
+function scoreEmotions(text, weight, scores) {
+  const normalized = ` ${String(text || "").toLowerCase().replace(/[_]+/g, " ")} `;
+  RULE_MATCHERS.forEach((rule, index) => {
+    if (rule.tests.some((test) => test.test(normalized))) scores[index] = (scores[index] || 0) + weight;
+  });
+}
+
+async function inflateText(bytes) {
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    return await new Response(stream).text();
+  } catch {
+    return "";
+  }
+}
+
+// PNG text chunks: NovelAI (Description / Comment JSON), Stable Diffusion (parameters), others.
+async function readPngTexts(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const texts = [];
+  if (bytes.length < 8 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return texts;
+  const view = new DataView(buffer);
+  const utf8 = new TextDecoder();
+  let pos = 8;
+  while (pos + 8 <= bytes.length) {
+    const length = view.getUint32(pos);
+    const type = String.fromCharCode(...bytes.subarray(pos + 4, pos + 8));
+    const data = bytes.subarray(pos + 8, pos + 8 + length);
+    if (type === "tEXt") {
+      texts.push(utf8.decode(data.subarray(data.indexOf(0) + 1)));
+    } else if (type === "zTXt") {
+      texts.push(await inflateText(data.subarray(data.indexOf(0) + 2)));
+    } else if (type === "iTXt") {
+      let index = data.indexOf(0);
+      const compressed = data[index + 1] === 1;
+      index = data.indexOf(0, index + 3) + 1; // language tag
+      index = data.indexOf(0, index) + 1; // translated keyword
+      const body = data.subarray(index);
+      texts.push(compressed ? await inflateText(body) : utf8.decode(body));
+    } else if (type === "IEND") {
+      break;
+    }
+    pos += 12 + length;
+  }
+  return texts;
+}
+
+// Keep only positive prompts: negative prompts mention emotions the image does NOT show.
+function positivePromptOf(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("{")) {
+    try {
+      const data = JSON.parse(trimmed);
+      const parts = [];
+      if (typeof data.prompt === "string") parts.push(data.prompt);
+      for (const caption of data.v4_prompt?.caption?.char_captions ?? []) {
+        if (typeof caption?.char_caption === "string") parts.push(caption.char_caption);
+      }
+      return parts.join(", ");
+    } catch {
+      return "";
+    }
+  }
+  return trimmed.split(/negative prompt\s*:/i)[0];
+}
+
+// Hash-like, camera or screenshot names say nothing about the emotion, so they are not used as descriptions.
+const looksRandom = (stem) =>
+  !stem ||
+  /^[0-9a-f-]{12,}$/i.test(stem.replace(/\s+/g, "")) ||
+  /^(img|dsc|dcim|pxl|mvimg|screenshot|screen shot|image|photo|untitled|download|스크린샷|캡처)[\s\d()-]*$/i.test(stem) ||
+  !/[a-z가-힣]{2,}/i.test(stem);
+
+function uniqueDesc(desc, taken) {
+  if (!desc || !taken.includes(desc)) return desc;
+  let n = 2;
+  while (taken.includes(`${desc} ${n}`)) n += 1;
+  return `${desc} ${n}`;
+}
+
+async function analyzeImage(asset, name, takenDescs) {
+  const file = uploadedFiles.get(asset.imageId);
+  const originalName = asset.origName || file?.name || asset.file;
+  const scores = [];
+  scoreEmotions(stemOf(originalName), 2, scores);
+  const image = view.gallery.find((item) => item.id === asset.imageId);
+  if (image?.prompt) scoreEmotions(image.prompt, 1, scores);
+  try {
+    const buffer = file ? await file.arrayBuffer() : await (await fetch(asset.url, { headers: authHeaders(false) })).arrayBuffer();
+    for (const text of await readPngTexts(buffer)) scoreEmotions(positivePromptOf(text), 1, scores);
+  } catch (error) {
+    marinara.log.debug("Image metadata unreadable", error);
+  }
+  let best = -1;
+  scores.forEach((score, index) => {
+    if (score && (best < 0 || score > scores[best])) best = index;
+  });
+  if (best >= 0) return uniqueDesc(`${EMOTION_RULES[best].label} ${name}`, takenDescs);
+  const stem = stemOf(originalName);
+  return looksRandom(stem) ? "" : uniqueDesc(cleanDesc(stem), takenDescs);
+}
+
 async function autoLabel(characterId, assets) {
   const state = charState(characterId);
   const name = await characterName(characterId);
+  const useAi = store.settings.labelMode === "ai";
   let failures = 0;
   for (const asset of assets) {
     view.labeling.add(asset.imageId);
     render();
     try {
       const taken = state.assets.filter((a) => a !== asset && a.desc).map((a) => a.desc);
-      asset.desc = await describeImage(asset, name, taken);
+      const desc = useAi ? await describeImage(asset, name, taken) : await analyzeImage(asset, name, taken);
+      if (desc) asset.desc = desc;
+      else if (!useAi && assets.length === 1) toast("이 이미지에서는 감정 단서를 찾지 못했어요. 설명을 직접 적어주세요.");
     } catch (error) {
       failures += 1;
-      if (!asset.desc) asset.desc = stemOf(asset.file);
+      if (!asset.desc && !looksRandom(stemOf(asset.origName || ""))) asset.desc = cleanDesc(stemOf(asset.origName));
       marinara.log.warn("Auto label failed", error);
       if (failures === 1) toast(error.message, "error");
     } finally {
       view.labeling.delete(asset.imageId);
+      uploadedFiles.delete(asset.imageId);
     }
     persist();
     scheduleSync(characterId);
@@ -472,15 +622,18 @@ function addGalleryImagesAsAssets(characterId, images) {
   const state = charState(characterId);
   const room = MAX_ASSETS - state.assets.length;
   const fresh = images.filter((image) => !state.assets.some((asset) => asset.imageId === image.id)).slice(0, room);
-  const useAi = store.settings.autoLabel;
+  const autoName = store.settings.autoLabel;
   const added = fresh.map((image) => {
     const file = fileNameOf(image);
-    const fromPrompt = cleanDesc(image.prompt);
+    const origName = image.origName || file;
+    const stem = stemOf(origName);
     return {
       imageId: image.id,
       file,
+      origName,
       url: image.url,
-      desc: useAi ? "" : fromPrompt || stemOf(file),
+      // Without auto naming, a meaningful original file name ("smile.png") is the description.
+      desc: autoName || looksRandom(stem) ? "" : cleanDesc(stem),
       addedAt: new Date().toISOString(),
     };
   });
@@ -488,7 +641,7 @@ function addGalleryImagesAsAssets(characterId, images) {
   persist();
   scheduleSync(characterId);
   render();
-  if (useAi && added.length) autoLabel(characterId, added);
+  if (autoName && added.length) autoLabel(characterId, added);
   return added.length;
 }
 
@@ -516,8 +669,9 @@ async function uploadFiles(fileList) {
       const form = new FormData();
       form.append("file", file);
       const image = await api(`/characters/${characterId}/gallery/upload`, { method: "POST", form });
-      // Keep the original file name as the fallback description.
-      uploaded.push({ ...image, prompt: image.prompt || stemOf(file.name) });
+      // The server renames uploads; keep the original name and bytes for naming/analysis.
+      uploadedFiles.set(image.id, file);
+      uploaded.push({ ...image, origName: file.name });
     } catch (error) {
       toast(`업로드 실패 (${file.name}): ${error.message}`, "error");
     } finally {
@@ -559,8 +713,79 @@ function switchControl(checked, label, onToggle) {
   });
 }
 
-function renderSettings() {
+// Marinara chat connections, used only to fill in endpoint + model (their API keys are never exposed to extensions).
+const COMPAT_BASE_URLS = {
+  openai: "https://api.openai.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  anthropic: "https://api.anthropic.com/v1",
+  google: "https://generativelanguage.googleapis.com/v1beta/openai",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  deepseek: "https://api.deepseek.com/v1",
+  mistral: "https://api.mistral.ai/v1",
+  xai: "https://api.x.ai/v1",
+};
+const NON_CHAT_PROVIDERS = new Set(["image_generation", "video_generation", "audio_generation"]);
+let connections = null;
+async function loadConnections() {
+  try {
+    const result = await api("/connections");
+    const list = Array.isArray(result) ? result : result?.items || result?.connections || [];
+    connections = list.filter((conn) => conn && !NON_CHAT_PROVIDERS.has(conn.provider) && conn.model);
+  } catch (error) {
+    connections = [];
+    marinara.log.warn("Could not list connections", error);
+  }
+  render();
+}
+
+function applyConnection(conn) {
   const vision = store.settings.vision;
+  const base = (conn.baseUrl || COMPAT_BASE_URLS[conn.provider] || "").replace(/\/+$/, "");
+  vision.baseUrl = conn.provider === "google" && !/\/openai$/.test(base) ? COMPAT_BASE_URLS.google : base;
+  vision.model = conn.model;
+  vision.connectionName = conn.name;
+  persist();
+  render();
+  toast(`'${conn.name}'의 엔드포인트와 모델을 불러왔어요. API 키는 Marinara가 확장에 넘겨주지 않아서 직접 입력해야 해요.`);
+}
+
+function renderSettings() {
+  const mode = store.settings.labelMode;
+  const modeButton = (value, label) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `cam-btn${mode === value ? " cam-btn-primary" : ""}`,
+        "aria-pressed": mode === value ? "true" : "false",
+        onclick: () => {
+          store.settings.labelMode = value;
+          persist();
+          render();
+        },
+      },
+      label,
+    );
+  return h(
+    "div",
+    { class: "cam-settings" },
+    h("div", { class: "cam-presets" }, modeButton("analyze", "분석만 (AI 없음)"), modeButton("ai", "AI 비전 모델")),
+    mode === "analyze"
+      ? h(
+          "p",
+          { class: "cam-muted" },
+          "파일 이름(예: smile.png, 웃음_01.png)과 이미지에 저장된 생성 프롬프트(NovelAI·Stable Diffusion PNG 메타데이터, Marinara 생성 이미지 프롬프트)에서 감정 단서를 찾아 '미소 짓는 이름'처럼 붙여요. 단서가 없으면 비워두니 직접 적어주세요.",
+        )
+      : renderAiSettings(),
+  );
+}
+
+function renderAiSettings() {
+  const vision = store.settings.vision;
+  if (connections === null) {
+    connections = "loading";
+    loadConnections();
+  }
   const field = (label, key, type = "text", placeholder = "") =>
     h(
       "div",
@@ -579,13 +804,37 @@ function renderSettings() {
         },
       }),
     );
+  const connectionOptions = Array.isArray(connections) ? connections : [];
   return h(
     "div",
-    { class: "cam-settings" },
+    { class: "cam-settings", style: "border-top:none;margin-top:0;padding-top:0" },
     h(
       "p",
       { class: "cam-muted" },
-      "이미지를 볼 수 있는(비전) 모델의 OpenAI 호환 엔드포인트를 입력하세요. 키는 이 확장의 저장소에만 보관되고, 이미지는 여기 입력한 서버로만 전송돼요.",
+      "이미지를 볼 수 있는(비전) 모델의 OpenAI 호환 엔드포인트를 씁니다. 키는 이 확장의 저장소에만 보관되고, 이미지는 여기 입력한 서버로만 전송돼요.",
+    ),
+    h(
+      "div",
+      { class: "cam-field" },
+      h("label", {}, "Marinara 연결에서 불러오기"),
+      h(
+        "select",
+        {
+          class: "cam-input",
+          onchange: (event) => {
+            const conn = connectionOptions.find((item) => item.id === event.target.value);
+            if (conn) applyConnection(conn);
+          },
+        },
+        h("option", { value: "" }, Array.isArray(connections) ? "연결 선택…" : "불러오는 중…"),
+        connectionOptions.map((conn) =>
+          h(
+            "option",
+            { value: conn.id, selected: vision.connectionName === conn.name },
+            `${conn.name} — ${conn.model}`,
+          ),
+        ),
+      ),
     ),
     h(
       "div",
@@ -599,6 +848,7 @@ function renderSettings() {
             onclick: () => {
               vision.baseUrl = preset.baseUrl;
               vision.model = preset.model;
+              vision.connectionName = "";
               persist();
               render();
             },
@@ -744,7 +994,7 @@ function renderAsset(characterId, state, asset) {
           {
             type: "button",
             class: "cam-btn cam-btn-icon",
-            title: "AI로 설명 다시 짓기",
+            title: "설명 자동으로 다시 짓기",
             disabled: labeling,
             onclick: () => autoLabel(characterId, [asset]),
           },
@@ -783,7 +1033,7 @@ function renderGuide(name) {
     h("pre", {}, `## 이미지 규칙\n- ${sample}이(가) 웃을 때: [img:미소 짓는 ${sample}]\n- 생각에 잠길 때: [img:창밖을 바라보는 ${sample}]\n- 기본 상태: [img:기본 ${sample}]`),
     h("h4", {}, "설명 작성 팁"),
     h("pre", {}, `❌ "이미지1"   ❌ "happy"\n⭕ "미소 짓는 ${sample}"   ⭕ "창밖을 바라보며 생각에 잠긴 ${sample}"`),
-    h("p", {}, "AI는 이 설명을 보고 이미지를 고르니, 구체적일수록 정확해요. AI 자동 이름 붙이기를 켜면 업로드할 때 이 설명을 대신 적어줘요."),
+    h("p", {}, "AI는 이 설명을 보고 이미지를 고르니, 구체적일수록 정확해요. 자동 이름 붙이기를 켜면 업로드할 때 이 설명을 대신 적어줘요."),
     h("h4", {}, "참고"),
     h(
       "ul",
@@ -808,7 +1058,7 @@ function render() {
 
   // Preserve focus/scroll of an input being edited across re-renders.
   const focused = panel.contains(document.activeElement) ? document.activeElement : null;
-  if (focused && focused.tagName === "INPUT" && !focused.closest(".cam-settings")) return;
+  if (focused && (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA")) return;
 
   const characterId = view.characterId;
   panel.replaceChildren();
@@ -830,7 +1080,7 @@ function render() {
 
   const unnamed = state.assets.filter((asset) => !asset.desc && !view.labeling.has(asset.imageId));
 
-  panel.append(
+  const sections = [
     h(
       "div",
       { class: "cam-head" },
@@ -882,13 +1132,15 @@ function render() {
         h(
           "div",
           { class: "cam-row-text" },
-          h("div", { class: "cam-row-title" }, "AI 자동 이름 붙이기"),
+          h("div", { class: "cam-row-title" }, "자동 이름 붙이기"),
           h(
             "p",
             { class: "cam-muted" },
-            store.settings.autoLabel
-              ? "업로드한 이미지를 AI가 보고 어떤 감정·상황인지 설명을 대신 적어줘요"
-              : "꺼짐 — 파일 이름을 설명으로 사용해요",
+            !store.settings.autoLabel
+              ? "꺼짐 — 파일 이름을 설명으로 사용해요"
+              : store.settings.labelMode === "ai"
+                ? `AI 비전 모델이 이미지를 보고 감정·상황을 적어줘요${store.settings.vision.model ? ` (${store.settings.vision.model})` : ""}`
+                : "분석 모드 — 파일 이름과 이미지 프롬프트에서 감정을 찾아 적어줘요 (AI 없음)",
           ),
         ),
         h(
@@ -905,9 +1157,9 @@ function render() {
           },
           icon("settings"),
         ),
-        switchControl(store.settings.autoLabel, "AI 자동 이름 붙이기", () => {
+        switchControl(store.settings.autoLabel, "자동 이름 붙이기", () => {
           store.settings.autoLabel = !store.settings.autoLabel;
-          if (store.settings.autoLabel && !store.settings.vision?.model) view.showSettings = true;
+          if (store.settings.autoLabel) view.showSettings = true;
           persist();
           render();
         }),
@@ -926,7 +1178,7 @@ function render() {
             "button",
             { type: "button", class: "cam-btn", onclick: () => autoLabel(characterId, unnamed) },
             icon("sparkles"),
-            `설명 없는 ${unnamed.length}개 AI로 채우기`,
+            `설명 없는 ${unnamed.length}개 자동으로 채우기`,
           )
         : null,
       h("span", { class: "cam-count" }, `${state.assets.length} / ${MAX_ASSETS}`),
@@ -1006,7 +1258,9 @@ function render() {
         h("p", { class: "cam-muted" }, "비율 1:1 (1024 × 1024 이상) · 최대 5MB · jpg/png/webp"),
       ),
     ),
-  );
+  ];
+  // Native append() prints null as the text "null"; drop the hidden sections first.
+  panel.append(...sections.filter(Boolean));
 }
 
 // ── Injection into the Character Gallery ─────────
@@ -1027,6 +1281,7 @@ function inject() {
     return;
   }
 
+  let changed = false;
   const nextContainer = tabRow.parentElement;
   if (container !== nextContainer || !tabButton?.isConnected || !panel?.isConnected) {
     container = nextContainer;
@@ -1056,6 +1311,7 @@ function inject() {
     panel = h("div", { class: "cam-panel" });
     container.appendChild(panel);
     view.active = false;
+    changed = true;
   }
 
   const characterId = resolveCharacterId(section);
@@ -1067,12 +1323,19 @@ function inject() {
     view.picked.clear();
     status.message = "";
     if (characterId) loadCharacter(characterId);
+    changed = true;
   }
-  render();
+  // Only redraw when the tab was (re)attached or the character changed; render() itself mutates the DOM.
+  if (changed) render();
 }
 
+const isOwnNode = (node) =>
+  node instanceof Element && (node.closest(".cam-panel") || node.closest(".cam-tab"));
+
 let scheduled = false;
-const observer = new MutationObserver(() => {
+const observer = new MutationObserver((mutations) => {
+  // Ignore our own redraws so they cannot retrigger inject() in a loop.
+  if (mutations.every((mutation) => isOwnNode(mutation.target))) return;
   if (scheduled) return;
   scheduled = true;
   requestAnimationFrame(() => {
