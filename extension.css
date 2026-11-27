@@ -1,0 +1,350 @@
+/* Character Asset Manager — styles for the "에셋" tab injected into the Character Gallery. */
+
+/* While the asset tab is active, hide the native Images/Videos content but keep the header and the tab row. */
+[data-cam-active="1"] > *:not([data-cam-keep]):not(.cam-panel) {
+  display: none !important;
+}
+[data-cam-active="0"] > .cam-panel {
+  display: none !important;
+}
+/* Native tab buttons look inactive while ours is selected. */
+[data-cam-active="1"] [data-cam-tabrow] > button:not(.cam-tab) {
+  background: transparent !important;
+  color: var(--muted-foreground) !important;
+  box-shadow: none !important;
+}
+
+.cam-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  color: var(--foreground);
+  font-size: 0.85rem;
+}
+.cam-panel * {
+  box-sizing: border-box;
+}
+.cam-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.cam-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.cam-muted {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  margin: 0.2rem 0 0;
+}
+.cam-card {
+  border: 1px solid var(--border);
+  background: var(--card, var(--secondary));
+  border-radius: 0.9rem;
+  padding: 0.85rem 1rem;
+}
+.cam-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.cam-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.cam-row-title {
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.cam-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  color: var(--muted-foreground);
+}
+.cam-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Switch */
+.cam-switch {
+  position: relative;
+  flex: none;
+  width: 2.4rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s ease;
+  padding: 0;
+}
+.cam-switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0.15rem;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 999px;
+  background: var(--foreground);
+  opacity: 0.75;
+  transform: translateY(-50%);
+  transition: left 0.15s ease;
+}
+.cam-switch[aria-checked="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.cam-switch[aria-checked="true"]::after {
+  left: calc(100% - 1.15rem);
+  background: var(--primary-foreground);
+  opacity: 1;
+}
+
+/* Buttons */
+.cam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+  border-radius: 0.6rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cam-btn:hover {
+  background: var(--muted);
+}
+.cam-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cam-btn .cam-icon {
+  width: 0.85rem;
+  height: 0.85rem;
+  color: inherit;
+}
+.cam-btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.cam-btn-primary:hover {
+  background: var(--primary);
+  filter: brightness(1.08);
+}
+.cam-btn-icon {
+  padding: 0.3rem;
+}
+.cam-btn-danger:hover {
+  color: var(--destructive, #e5484d);
+}
+
+/* Settings form */
+.cam-settings {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border);
+}
+.cam-field {
+  display: grid;
+  gap: 0.25rem;
+}
+.cam-field label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.cam-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: 0.55rem;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.78rem;
+  font-family: inherit;
+}
+.cam-input:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+.cam-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* Section title */
+.cam-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+.cam-section-title .cam-count {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+/* Drop zone */
+.cam-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  text-align: center;
+  padding: 1.6rem 1rem;
+  border: 1.5px dashed var(--border);
+  border-radius: 0.9rem;
+  background: var(--card, var(--secondary));
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.cam-drop:hover,
+.cam-drop.cam-dragover {
+  border-color: var(--primary);
+}
+.cam-drop .cam-icon {
+  width: 1.8rem;
+  height: 1.8rem;
+}
+.cam-drop-title {
+  font-size: 0.82rem;
+}
+.cam-drop-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+/* Asset grid */
+.cam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+.cam-asset {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  overflow: hidden;
+  background: var(--card, var(--secondary));
+}
+.cam-asset-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--muted);
+}
+.cam-asset-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cam-badge {
+  position: absolute;
+  left: 0.35rem;
+  top: 0.35rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.4rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+}
+.cam-badge-warn {
+  background: rgba(220, 120, 0, 0.85);
+}
+.cam-asset-body {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem;
+}
+.cam-asset-actions {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+/* Gallery picker */
+.cam-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 0.5rem;
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 0.6rem;
+}
+.cam-pick {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 0.55rem;
+  overflow: hidden;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  background: var(--muted);
+}
+.cam-pick img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cam-pick[aria-pressed="true"] {
+  border-color: var(--primary);
+}
+
+/* Guide */
+.cam-guide pre,
+.cam-code {
+  margin: 0.35rem 0;
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.5rem;
+  background: var(--background);
+  border: 1px solid var(--border);
+  font-size: 0.72rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.cam-guide h4 {
+  margin: 0.8rem 0 0.2rem;
+  font-size: 0.8rem;
+}
+.cam-guide p,
+.cam-guide li {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.cam-guide ul {
+  margin: 0.2rem 0;
+  padding-left: 1.1rem;
+}
+.cam-empty {
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  padding: 0.5rem 0;
+}
